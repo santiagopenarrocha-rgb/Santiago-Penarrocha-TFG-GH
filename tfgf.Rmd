@@ -1,0 +1,508 @@
+# TFG codificación estadística
+## Santiago Peñarrocha
+
+
+## Fase 1: Importar el csv
+```{r}
+# Importar el el CSV sacado de forms
+df <- read.csv("Datosencuesta.csv", 
+               sep = ";", 
+               encoding = "UTF-8",
+               check.names = FALSE)
+
+```
+
+
+```{r}
+library(dplyr)  #Abrimos este paquete para utilizar ggplot
+```
+
+
+
+```{r}
+dim(df)      #Cuantas filas y columnas tenemos
+names(df)    # los nombres
+```
+```{r}
+colnames(df) <- c("timestamp", "edad", "sexo", "ingresos",
+                  "PSP1", "PSP2", "PSP3", "PSP4", "PSP5", "PSP6", "PSP7",
+                  "frec_mb", "motivo_mb", "pref_mb", "precio_mb",
+                  "frec_ropa", "tienda_ropa", "factor_ropa", "cambio_ropa",
+                  "frec_ocio", "gasto_ocio", "tipo_lujos", "ajuste_ocio",
+                  "frec_viajes", "gasto_viajes", "factor_viaje", 
+                  "ajuste_viajes", "prescind_viajes")
+#Cambiaremos lso colnames para que nos sea mas facill acceder a las columnas
+```
+
+
+
+```{r}
+df$ISP <- rowMeans(df[, c("PSP1","PSP2","PSP3",
+                           "PSP4","PSP5","PSP6","PSP7")], 
+                   na.rm = TRUE) #Calcularemos la media para cada encuestado de sus sensibilidad al precio y la guardaremos en una columna llamada ISP
+
+terciles <- quantile(df$ISP, probs = c(0.33, 0.67)) # esto divide los encuestados según su sensibilidad al precio en tres sub-grupos.
+
+df$GRUPO_ISP <- cut(df$ISP,
+                    breaks = c(0, terciles[1], terciles[2], 5),
+                    labels = c("Baja", "Media", "Alta"),
+                    include.lowest = TRUE)
+
+
+# Hay dos variantes de "Mas de 3500" — las unificamos
+df$ingresos <- gsub("Mas de 3500$", "Mas de 3500€", df$ingresos)
+
+# Ordenar los niveles de ingresos de menor a mayor
+df$ingresos <- factor(df$ingresos, 
+  levels = c("Menos de 100€", "100€-200€", "200€-300€", 
+             "300€-500€", "500€-1000€", "1000€-2000€",
+             "2000€-3500€", "Mas de 3500€"))
+```
+
+
+
+
+
+## Analisis descriptivo
+
+```{r}
+# Distribución por edad
+round(prop.table(table(df$edad)) * 100, 1)
+
+# Distribución por sexo
+round(prop.table(table(df$sexo)) * 100, 1)
+
+# Distribución por ingresos
+round(prop.table(table(df$ingresos)) * 100, 1)
+
+# Estadísticos del ISP
+mean(df$ISP)
+median(df$ISP)
+sd(df$ISP)
+
+# Distribución de grupos ISP
+round(prop.table(table(df$GRUPO_ISP)) * 100, 1)
+```
+
+## Graficos
+
+```{r}
+datos <- data.frame(
+  Comportamiento = c(
+    "Consume marca blanca\ncon alguna frecuencia",
+    "Mantiene o reduce pero\nNO elimina pequenos lujos",
+    "Compra en canales\nalternativos baratos"
+  ),
+  Porcentaje = c(98.0, 90.9, 20.2),
+  Hipotesis = c("H3 - Marca blanca", 
+                "H4 - Efecto pintalabios", 
+                "H3 - Canal de ropa")
+)
+
+ggplot(datos, aes(x = reorder(Comportamiento, Porcentaje), 
+                  y = Porcentaje, fill = Hipotesis)) +
+  geom_col(width = 0.5) +
+  geom_text(aes(label = paste0(Porcentaje, "%")), 
+            hjust = -0.2, size = 4, fontface = "bold") +
+  scale_fill_manual(values = c(
+    "H3 - Marca blanca"       = "#2C6FAC",
+    "H4 - Efecto pintalabios" = "#5BA4D4",
+    "H3 - Canal de ropa"      = "#A8C8E8"
+  )) +
+  coord_flip() +
+  ylim(0, 115) +
+  labs(
+    x = NULL,
+    y = "% de encuestados",
+    fill = "Hipotesis relacionada"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title       = element_text(face = "bold", size = 12),
+    plot.subtitle    = element_text(size = 10, color = "grey50"),
+    plot.caption     = element_text(size = 9, color = "grey50"),
+    legend.position  = "bottom",
+    legend.title     = element_text(size = 10),
+    panel.grid.minor = element_blank(),
+    axis.text.y      = element_text(size = 10)
+  )
+
+ggsave("grafico_resumen_descriptivo.png", width = 9, height = 5, dpi = 300)
+```
+
+
+
+```{r}
+install.packages("psych")
+library(psych)
+
+# Alpha de Cronbach
+alpha_result <- alpha(df[, c("PSP1","PSP2","PSP3",
+                              "PSP4","PSP5","PSP6","PSP7")])
+print(alpha_result)
+```
+
+
+
+## Codificación de variables de comportamiento
+```{r}
+#En primer lugar asignameros a la frecuencia de "Cuanto consumes marcas blanca (Nunca, ocasionalmente, la mitad de las veces, la mayoria de las veces, siempre ) unos valores del 1 al 5 respectivamente. Para ello utilizaremos la funcion "Case When"
+
+df$frec_mb_num <- case_when(
+  df$frec_mb == "Nunca"                  ~ 1,
+  df$frec_mb == "Ocasionalmente"         ~ 2,
+  df$frec_mb == "La mitad de las veces"  ~ 3,
+  df$frec_mb == "La mayoria de las veces"~ 4,
+  df$frec_mb == "Siempre"                ~ 5)
+
+#En el caso de la ropa lo haremos, 1 si es alternativo barato , 0 si no
+
+df$canal_alternativo <- case_when(
+  df$tienda_ropa == "Tiendas de segunda mano físicas"              ~ 1,
+  df$tienda_ropa == "Plataformas de segunda mano online (Vinted, Wallapop…)" ~ 1,
+  df$tienda_ropa == "Fast fashion de bajo coste (Primark, Shein…)" ~ 1,
+  TRUE ~ 0)
+
+  
+  # verifiquemos que ha salido bien
+table(df$frec_mb_num)
+table(df$canal_alternativo)
+```
+
+
+
+
+
+
+
+## Correlaciones de Spearman
+```{r}
+#Correlación ISP con frecuencia de marca blanca
+cor.test(df$ISP, df$frec_mb_num, method = "spearman")
+
+#Correlación ISP con canal alternativo de ropa
+cor.test(df$ISP, df$canal_alternativo, method = "spearman")
+
+cor.test(df$ISP, df$prescind_viajes, method = "spearman")
+```
+
+
+
+## Kruskal-Wallis H2
+```{r}
+kruskal.test(ISP ~ ingresos, data = df)
+
+install.packages("dunn.test")
+library(dunn.test)
+dunn.test(df$ISP, df$ingresos, method = "bonferroni")
+kruskal.test(frec_mb_num ~ GRUPO_ISP, data = df)
+dunn.test(df$frec_mb_num, df$GRUPO_ISP, method = "bonferroni")
+
+ggplot(df, aes(x = ingresos, y = ISP)) +
+  geom_boxplot(fill = "#2C6FAC", alpha = 0.7) +
+  geom_jitter(width = 0.1, alpha = 0.3, color = "#2C3E50") +
+  labs(
+       x = "Ingresos mensuales",
+       y = "Índice de Sensibilidad al Precio (ISP)") +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", size = 11),
+    axis.text.x = element_text(angle = 35, hjust = 1, size = 8),
+    panel.grid.minor = element_blank()
+  )
+
+ggsave("h2_isp_ingresos.png", width = 8, height = 5, dpi = 300)
+```
+
+
+
+
+
+## Kruskall-walls marca blanca
+```{r}
+#  Kruskal-Wallis 
+# ¿Difiere la frecuencia de marca blanca entre grupos de ISP?
+kruskal.test(frec_mb_num ~ GRUPO_ISP, data = df)
+
+# Si sale significativo hacemos Dunn test
+dunn.test(df$frec_mb_num, df$GRUPO_ISP, method = "bonferroni")
+
+
+```
+
+
+
+
+
+
+
+
+
+
+## Chi cuadrado corregido a solo dos grupos de ropa
+```{r}
+
+
+
+
+df$ajuste_ocio_num <- case_when(
+  df$ajuste_ocio == "Los elimino por completo"               ~ 1,
+  df$ajuste_ocio == "Los reduzco pero no los elimino"        ~ 2,
+  df$ajuste_ocio == "Los mantengo igual"                     ~ 3,
+  df$ajuste_ocio == "Los aumento como forma de compensación" ~ 4
+)
+
+# Verificar
+table(df$ajuste_ocio_num)
+
+
+kruskal.test(ajuste_ocio_num ~ GRUPO_ISP, data = df)
+prop.table(table(df$GRUPO_ISP, df$ajuste_ocio), margin = 1) * 100
+kruskal.test(ajuste_ocio_num ~ GRUPO_ISP, data = df)
+```
+
+
+```{r}
+# Chi-cuadrado canal ropa
+tabla2 <- table(df$GRUPO_ISP, df$canal_simple)
+prop.table(tabla2, margin = 1) * 100
+chisq.test(tabla2)
+```
+
+
+
+
+
+## Arbol final
+```{r}
+# =================
+# ÁRBOL
+# ==============================
+
+arbol_ajustado_all <- rpart(
+  GRUPO_ISP ~ .,
+  data = train_data,
+  method = "class",
+  control = rpart.control(
+    minsplit = 5,
+    minbucket = 3,
+    maxdepth = 5,
+    cp = 0.005
+  )
+)
+
+# Visualizar
+rpart.plot(arbol_ajustado_all,
+           type = 4,
+           extra = 104,
+           box.palette = "Blues",
+           shadow.col = "gray",
+           fallen.leaves = TRUE,
+           main = "Árbol de Decisión — Todas las variables ajustado")
+
+# Predicciones
+pred_all_ajustado <- predict(arbol_ajustado_all, test_data, type = "class")
+
+# Matriz de confusión
+conf_all_ajustado <- confusionMatrix(pred_all_ajustado, test_data$GRUPO_ISP)
+print(conf_all_ajustado)
+
+# KPIs
+kpis_all_ajustado <- data.frame(
+  KPI = c("Accuracy", "Error Rate", "Kappa", "Balanced Accuracy"),
+  Valor = round(c(
+    as.numeric(conf_all_ajustado$overall["Accuracy"]),
+    1 - as.numeric(conf_all_ajustado$overall["Accuracy"]),
+    as.numeric(conf_all_ajustado$overall["Kappa"]),
+    mean(conf_all_ajustado$byClass[, "Balanced Accuracy"])
+  ), 4)
+)
+print(kpis_all_ajustado)
+
+# Importancia variables
+imp_all_ajustado <- sort(arbol_ajustado_all$variable.importance, 
+                          decreasing = TRUE)
+print(round(imp_all_ajustado, 2))
+
+barplot(imp_all_ajustado,
+        main = "Importancia de Variable",
+        col = "#2C6FAC",
+        horiz = TRUE,
+        las = 1,
+        xlab = "Importancia relativa")
+print(conf_all_ajustado)
+```
+
+```{r}
+# Exportar el árbol en alta resolución
+png("arbol_decision.png", 
+    width = 2400, 
+    height = 1400, 
+    res = 150)
+
+rpart.plot(arbol_ajustado_all,
+           type = 4,
+           extra = 104,
+           box.palette = "Blues",
+           shadow.col = "gray",
+           fallen.leaves = TRUE,
+           main = "Árbol de Decisión — Todas las variables ajustado",
+           cex = 0.7)
+
+dev.off()
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+library(cluster)
+library(factoextra)
+# Corregir codificación de gasto_ocio
+df_km <- data.frame(
+  ingresos_num = case_when(
+    df$ingresos == "Menos de 100€"  ~ 1,
+    df$ingresos == "100€-200€"      ~ 2,
+    df$ingresos == "200€-300€"      ~ 3,
+    df$ingresos == "300€-500€"      ~ 4,
+    df$ingresos == "500€-1000€"     ~ 5,
+    df$ingresos == "1000€-2000€"    ~ 6,
+    df$ingresos == "2000€-3500€"    ~ 7,
+    df$ingresos == "Mas de 3500€"   ~ 8
+  ),
+  factor_ropa_num = case_when(
+    df$factor_ropa == "El precio"           ~ 1,
+    df$factor_ropa == "La calidad"          ~ 2,
+    df$factor_ropa == "La marca"            ~ 3,
+    df$factor_ropa == "La tendencia o moda" ~ 4
+  ),
+  gasto_ocio_num = case_when(
+    df$gasto_ocio == "50€"                 ~ 1,
+    df$gasto_ocio == "Entre 60€ y 100€"   ~ 2,
+    df$gasto_ocio == "Entre 100€ y 200€"  ~ 3,
+    df$gasto_ocio == "Ente 200€ y 300€"   ~ 4,
+    df$gasto_ocio == "Ente 300€ y 400€"   ~ 5,
+    df$gasto_ocio == "Más de 200€"        ~ 4,
+    df$gasto_ocio == "Más de 400€"        ~ 6
+  ),
+  gasto_viajes_num = case_when(
+    df$gasto_viajes == "No destino nada"         ~ 1,
+    df$gasto_viajes == "Menos de 500€"           ~ 2,
+    df$gasto_viajes == "Entre 500€ y 1.500€"     ~ 3,
+    df$gasto_viajes == "Entre 1.500€ y 3.000€"   ~ 4,
+    df$gasto_viajes == "Más de 3.000€"           ~ 5
+  ),
+  precio_mb = df$precio_mb,
+  GRUPO_ISP = df$GRUPO_ISP
+)
+
+df_km <- na.omit(df_km)
+cat("Encuestados válidos:", nrow(df_km), "\n")
+
+# Estandarizar
+df_scaled <- scale(df_km[, c("ingresos_num", "factor_ropa_num",
+                               "gasto_ocio_num", "gasto_viajes_num",
+                               "precio_mb")])
+
+# K-means con k=3
+set.seed(123)
+kmeans_modelo <- kmeans(df_scaled, centers = 3, nstart = 25)
+print(table(kmeans_modelo$cluster))
+
+# Visualizar
+fviz_cluster(kmeans_modelo,
+             data = df_scaled,
+             palette = c("#2C6FAC", "#5BA4D4", "#A8C8E8"),
+             geom = "point",
+             ellipse.type = "convex",
+             )
+
+# Comparar con GRUPO_ISP
+df_km$cluster <- kmeans_modelo$cluster
+tabla_comp <- table(df_km$GRUPO_ISP, df_km$cluster)
+print(tabla_comp)
+prop.table(tabla_comp, margin = 1) * 100
+
+# Perfil de cada cluster
+aggregate(df_km[, c("ingresos_num", "factor_ropa_num",
+                     "gasto_ocio_num", "gasto_viajes_num",
+                     "precio_mb")],
+          by = list(Cluster = df_km$cluster),
+          FUN = mean)
+```
+
+
+
+
+
+
+## Hipotesis 4 Lipstick effect
+```{r}
+# Paso 1 — Ver la distribución del ajuste de ocio por grupo de ISP
+table(df$GRUPO_ISP, df$ajuste_ocio)
+
+# En porcentajes por grupo
+prop.table(table(df$GRUPO_ISP, df$ajuste_ocio), margin = 1) * 100
+
+# Paso 2 — Kruskal-Wallis
+kruskal.test(ajuste_ocio_num ~ GRUPO_ISP, data = df)
+
+# Paso 3 — Si es significativo, Dunn test
+dunn.test(df$ajuste_ocio_num, df$GRUPO_ISP, method = "bonferroni")
+
+
+```
+
+
+```{r}
+ggplot(df, aes(x = GRUPO_ISP, y = frec_mb_num, fill = GRUPO_ISP)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_jitter(width = 0.1, alpha = 0.3, color = "black") +
+  stat_summary(fun = mean, geom = "point", 
+               shape = 16, size = 4, 
+               color = "white") +
+  scale_fill_manual(values = c(
+    "Baja"  = "#A8C8E8",
+    "Media" = "#5BA4D4",
+    "Alta"  = "#2C6FAC"
+  )) +
+  scale_y_continuous(
+    breaks = 1:5,
+    labels = c("Nunca", "Ocasionalmente", "La mitad", "La mayoría", "Siempre")
+  ) +
+  labs(
+    x = "Grupo de sensibilidad al precio",
+    y = "Frecuencia de consumo de marca blanca",
+    caption = "El punto negro indica la media de cada grupo"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position  = "none",
+    panel.grid.minor = element_blank(),
+    plot.caption     = element_text(size = 8, color = "grey50")
+  )
+
+ggsave("h3_boxplot_mb.png", width = 7, height = 5, dpi = 300)
+```
+
+
